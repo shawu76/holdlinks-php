@@ -1,0 +1,29 @@
+# ---- 网盘资源短链系统 ----
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # 已存在的文件或目录直接返回（assets、admin 等）
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # 开放 API：/api/create → api.php?action=create
+  RewriteRule ^api/([a-z]+)/?$ api.php?action=$1 [L,QSA]
+
+  # 形如 /pMJoBP 的短码
+  RewriteRule ^([A-Za-z0-9_-]{1,32})/?$ index.php?c=$1 [L,QSA]
+</IfModule>
+
+# 保护敏感目录与文件
+<FilesMatch "^(config\.php|config\.sample\.php|\.htaccess)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
