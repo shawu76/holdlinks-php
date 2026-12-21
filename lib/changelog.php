@@ -10,6 +10,17 @@ function hl_changelog(): array
 {
     return [
         [
+            'version' => '4.5.1',
+            'date'    => '2026-12-21',
+            'title'   => '链接失效提示页改为直接显示（不再返回 404 状态码）',
+            'items'   => [
+                '分享已失效 / 短链不存在 / 资源被停用时，直接显示站内自定义提示页（「资源已失效」/「资源不存在或已失效」）',
+                '这两类页面改用 HTTP 200 返回，不再输出 404 状态码，避免被 Nginx error_page 404 或 CDN 的默认 404 页替换成一行 "404 Not Found"',
+                '页面保留 noindex meta，并增加 X-Robots-Tag: noindex，搜索引擎不会收录',
+                '本版没有数据库结构变更',
+            ],
+        ],
+        [
             'version' => '4.5.0',
             'date'    => '2026-12-21',
             'title'   => 'GitHub 在线更新：后台一键检查并拉取新代码',

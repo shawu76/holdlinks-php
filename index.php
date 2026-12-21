@@ -125,7 +125,9 @@ if (in_array($code, ['search', 'terms', 'privacy', 'complaint'], true)) {
 $res = db_row('SELECT * FROM hl_resources WHERE code = ? LIMIT 1', [$code]);
 
 if (!$res || (int) $res['status'] !== 1) {
-    http_response_code(404);
+    // 用 200 输出站内提示页：404 状态码可能被 Nginx 的 error_page 404 / CDN 默认 404 页替换，
+    // 变成只有一行 "404 Not Found"。页面本身带 noindex，不影响 SEO。
+    header('X-Robots-Tag: noindex');
     require __DIR__ . '/templates/404.php';
     exit;
 }
@@ -157,7 +159,10 @@ if (!empty($res['page_bg'])) {
 
 /* ---------- 链接已失效：显示提示页，电脑手机都不再跳网盘 ---------- */
 if (link_is_dead($res) && link_block_dead()) {
-    http_response_code(404);
+    // 和「短链不存在」一样用 200 输出自定义的「资源已失效」页面：
+    // 返回 404 状态会被 Nginx error_page 404 / CDN 默认 404 页替换成一行 "404 Not Found"；
+    // 页面里有 noindex，并加 X-Robots-Tag，搜索引擎不会收录。
+    header('X-Robots-Tag: noindex');
     require __DIR__ . '/templates/expired.php';
     exit;
 }
