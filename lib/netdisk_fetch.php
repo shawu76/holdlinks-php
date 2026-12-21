@@ -5,7 +5,8 @@
  * 说明：
  *  - 夸克：走网页自身的 token + detail 接口，无需提取码时可取到文件名；
  *  - 百度：先访问 /s/xxx 拿 surl，再 POST /share/verify 校验提取码，最后解析 HTML 里的 server_filename；
- *  - 迅雷：接口强制要求 captcha_token（人机验证），无法在服务端完成，直接返回失败让用户手填。
+ *  - 迅雷：接口强制要求 captcha_token（人机验证），直接请求拿不到；后台配置了无头浏览器（Chrome / Chromium / Edge）时由它打开分享页读文件名，
+ *          没配置就返回失败让用户手填。
  *
  * 任何失败都不抛异常，只返回 ['ok'=>false,'msg'=>...]，调用方回落到手动命名。
  */
@@ -19,11 +20,13 @@ function hl_http(string $url, array $opt = []): array
     $jar      = $opt['jar'] ?? '';
     $timeout  = (int) ($opt['timeout'] ?? 5);
     $follow   = (bool) ($opt['follow'] ?? true);
+    // encoding=false 时不接受压缩：百度 404 页带着 gzip 头但内容不是 gzip，libcurl 解压会报错并丢掉整个响应体
+    $encoding = $opt['encoding'] ?? '';
 
     if (!function_exists('curl_init')) {
         $ctxOpt = [
             'method'        => $method,
-            'header'        => implode("\r\n", $headers) . "\r\n",
+            'header'        => implode("\r\n", $headers) . "\r\n" . ($encoding === false ? "Accept-Encoding: identity\r\n" : ''),
             'timeout'       => $timeout,
             'ignore_errors' => true,
             'follow_location' => $follow ? 1 : 0,
@@ -48,10 +51,12 @@ function hl_http(string $url, array $opt = []): array
         CURLOPT_SSL_VERIFYHOST => false,
         CURLOPT_FOLLOWLOCATION => $follow,
         CURLOPT_MAXREDIRS      => 5,
-        CURLOPT_ENCODING       => '',
         CURLOPT_HTTPHEADER     => $headers,
         CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     ];
+    if ($encoding !== false) {
+        $o[CURLOPT_ENCODING] = $encoding;
+    }
     if ($method === 'POST') {
         $o[CURLOPT_POST] = true;
         if ($body !== null) {
@@ -182,10 +187,28 @@ function fetch_title_baidu(string $url, int $timeout): array
     }
 }
 
-/** 迅雷：接口强制 captcha_token，服务端无法完成 */
+/**
+ * 迅雷：配置了无头浏览器就打开分享页读文件名；没配置时接口要人机验证，只能手填
+ *
+ * 分享已失效时直接说明原因，免得把一个失效的分享建成了短链
+ */
 function fetch_title_xunlei(string $url, int $timeout): array
 {
-    return ['ok' => false, 'msg' => '迅雷分享需要人机验证（captcha_token），暂不支持自动获取，请手动填写名称'];
+    if (!xl_chrome_enabled()) {
+        return ['ok' => false, 'msg' => '迅雷分享需要人机验证，暂不支持自动获取，请手动填写名称'];
+    }
+    $r = xl_chrome_render($url, 20);
+    if (!$r['ok']) {
+        return ['ok' => false, 'msg' => '迅雷页面没能打开（' . $r['err'] . '），请手动填写名称'];
+    }
+    $p = xl_chrome_parse($r['html']);
+    if ($p['state'] === 'dead') {
+        return ['ok' => false, 'msg' => '这条迅雷分享已失效（' . $p['label'] . '），请检查链接'];
+    }
+    if ($p['names']) {
+        return ['ok' => true, 'title' => $p['names'][0], 'msg' => 'ok'];
+    }
+    return ['ok' => false, 'msg' => '迅雷：' . $p['msg'] . '，请手动填写名称'];
 }
 
 /**

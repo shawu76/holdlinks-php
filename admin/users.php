@@ -118,7 +118,7 @@ admin_head('用户管理', 'users');
 ?>
 <div class="page-head">
   <h1>用户管理</h1>
-  <span class="sub">共 <?= $totalUsers ?> 个用户 · 用户创建的短链 <?= $totalLinks ?> 条</span>
+  <span class="sub">共 <?= $totalUsers ?> 个用户 · 用户创建的短链 <?= $totalLinks ?> 条 · 点「编辑」可查看账号信息、改邮箱、重置密码</span>
 </div>
 
 <div class="card">
@@ -180,6 +180,7 @@ admin_head('用户管理', 'users');
         <td><?= $on ? '<span class="tag">正常</span>' : '<span class="tag off">停用</span>' ?></td>
         <td>
           <div class="actions">
+            <a class="btn sm" href="<?= e(admin_url('user_edit.php')) ?>?id=<?= (int) $u['id'] ?>">编辑</a>
             <form class="inline" method="post">
               <?= csrf_field() ?>
               <input type="hidden" name="action" value="unlimited">

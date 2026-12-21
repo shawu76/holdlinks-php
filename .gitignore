@@ -1,21 +1,11 @@
-# 本地配置（含数据库密码）
+# 运行数据与本地配置（不要提交到 GitHub）
 /config.php
-
-# SQLite 数据目录
 /data/
+/install/install.lock
+/install.lock
 
-# 安装标记
-installed.lock
-
-# 数据库文件
-*.sqlite
-*.sqlite3
-
-# 日志
-*.log
-
-# 系统与编辑器
-.idea/
-.vscode/
+# 系统 / 编辑器临时文件
 .DS_Store
 Thumbs.db
+*.log
+*.swp

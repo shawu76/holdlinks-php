@@ -120,6 +120,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    /* ---------- 重新检测链接是否有效 ---------- */
+    if ($action === 'check') {
+        $id  = (int) ($_POST['id'] ?? 0);
+        $row = db_row('SELECT * FROM hl_resources WHERE id = ? AND user_id = ?', [$id, (int) $user['id']]);
+        if (!$row) {
+            flash('记录不存在。', 'err');
+        } else {
+            $r = link_check_row($row, 8);
+            if ($r['state'] === HL_LINK_DEAD) {
+                flash('检测完成：链接仍然失效（' . $r['msg'] . '）。更换新的分享链接后再试。', 'err');
+            } elseif ($r['state'] === HL_LINK_OK) {
+                flash('检测完成：链接已恢复正常。');
+            } else {
+                flash('检测完成：暂时无法确认链接状态（' . $r['msg'] . '）。');
+            }
+        }
+        header('Location: index.php');
+        exit;
+    }
+
     /* ---------- 批量删除 ---------- */
     if ($action === 'batch_delete') {
         $raw = $_POST['ids'] ?? '';
@@ -166,7 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $url   = trim((string) ($_POST['share_url'] ?? ''));
         $desc  = trim((string) ($_POST['description'] ?? ''));
         $title = trim((string) ($_POST['title'] ?? ''));
-        $row  = db_row('SELECT id FROM hl_resources WHERE id = ? AND user_id = ?', [$id, (int) $user['id']]);
+        $row  = db_row('SELECT * FROM hl_resources WHERE id = ? AND user_id = ?', [$id, (int) $user['id']]);
 
         if (!$row) {
             flash('记录不存在。', 'err');
@@ -182,6 +202,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $params[] = $id;
             db_exec('UPDATE hl_resources SET ' . implode(', ', $sets) . ' WHERE id = ?', $params);
+            // 换了目标地址：清掉旧的失效标记，等下一批检测重新确认
+            if (trim((string) $row['share_url']) !== $url) {
+                link_reset_state($id);
+            }
             flash('已保存，短链保持不变。');
         }
         header('Location: index.php');
@@ -196,11 +220,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
  * 列表
  * ========================================================== */
 $q       = trim((string) ($_GET['q'] ?? ''));
+$state   = (string) ($_GET['state'] ?? '');
 $page    = max(1, (int) ($_GET['page'] ?? 1));
 $perPage = 20;
 
 $where  = ' WHERE user_id = ?';
 $params = [(int) $user['id']];
+if ($state === 'dead') {
+    $where .= ' AND check_state = ?';
+    $params[] = HL_LINK_DEAD;
+}
 if ($q !== '') {
     $where   .= ' AND (title LIKE ? OR code LIKE ? OR share_url LIKE ? OR description LIKE ?)';
     $like     = '%' . $q . '%';
@@ -253,12 +282,17 @@ user_head('我的短链', 'links');
         <?= user_icon('search') ?>
       </button>
     </form>
+    <?php $deadCount = (int) db_value('SELECT COUNT(*) FROM hl_resources WHERE user_id = ? AND check_state = ?', [(int) $user['id'], HL_LINK_DEAD], 0); ?>
+    <?php if ($deadCount > 0): ?>
+      <a class="btn sm <?= $state === 'dead' ? 'danger' : '' ?>" href="index.php?state=dead" title="只看检测失效的短链">已失效 <?= $deadCount ?></a>
+      <?php if ($state === 'dead'): ?><a class="btn sm ghost" href="index.php">查看全部</a><?php endif; ?>
+    <?php endif; ?>
     <span class="spacer"></span>
     <button class="btn danger" type="button" id="batchDeleteBtn" disabled>删除选中</button>
   </div>
 
   <?php if (!$rows): ?>
-    <div class="empty"><?= $q !== '' ? '没有找到匹配的短链' : '还没有短链，把网盘分享内容粘贴到上方试试' ?></div>
+    <div class="empty"><?= $q !== '' ? '没有找到匹配的短链' : ($state === 'dead' ? '没有检测失效的短链' : '还没有短链，把网盘分享内容粘贴到上方试试') ?></div>
   <?php else: ?>
   <div class="table-wrap">
   <table>
@@ -270,7 +304,7 @@ user_head('我的短链', 'links');
           <th style="width:150px">简介</th>
           <th style="width:300px">目标地址</th>
           <th style="width:88px">网盘</th>
-          <th style="width:60px">状态</th>
+          <th style="width:88px">状态</th>
           <th style="width:44px"></th>
         </tr>
       </thead>
@@ -324,6 +358,18 @@ user_head('我的短链', 'links');
                 <span class="<?= $active ? 'state-on' : 'state-off' ?>"><?= $active ? '启用' : '停用' ?></span>
               </button>
             </form>
+            <?php if (link_is_dead($r)): ?>
+              <div>
+                <?= link_state_badge($r) ?>
+                <form method="post" style="margin-top:2px">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="action" value="check">
+                  <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
+                  <button type="submit" class="link-btn" title="更换分享链接后，点这里立即重新检测"
+                          style="border:0;background:none;padding:0;cursor:pointer;font:inherit;font-size:12px;color:var(--blue)">重新检测</button>
+                </form>
+              </div>
+            <?php endif; ?>
           </td>
           <td>
             <form method="post" onsubmit="return confirm('删除后该短链立即失效，确定删除？');">
@@ -350,7 +396,7 @@ user_head('我的短链', 'links');
   <?php if ($pages > 1): ?>
   <div class="btn-row" style="justify-content:center">
     <?php for ($i = 1; $i <= $pages; $i++): ?>
-      <a class="btn sm <?= $i === $page ? 'primary' : 'ghost' ?>" href="index.php?page=<?= $i ?><?= $q !== '' ? '&q=' . urlencode($q) : '' ?>"><?= $i ?></a>
+      <a class="btn sm <?= $i === $page ? 'primary' : 'ghost' ?>" href="index.php?page=<?= $i ?><?= $q !== '' ? '&q=' . urlencode($q) : '' ?><?= $state !== '' ? '&state=' . urlencode($state) : '' ?>"><?= $i ?></a>
     <?php endfor; ?>
   </div>
   <?php endif; ?>

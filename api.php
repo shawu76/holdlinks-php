@@ -180,6 +180,9 @@ switch ($action) {
             'target'     => (string) $row['share_url'],
             'remark'     => (string) $row['description'],
             'status'     => (int) $row['status'] === 1 ? 'enabled' : 'disabled',
+            // 链接检测结果：ok 正常 / invalid 已失效 / unknown 无法确认 / unchecked 未检测
+            'link_state' => link_state_api((int) ($row['check_state'] ?? 0)),
+            'link_checked_at' => (string) ($row['check_at'] ?? ''),
             'views'      => (int) $row['views'],
             'created_at' => (string) $row['created_at'],
         ]);
@@ -230,6 +233,10 @@ switch ($action) {
         $params[] = date('Y-m-d H:i:s');
         $params[] = (int) $row['id'];
         db_exec('UPDATE hl_resources SET ' . implode(', ', $sets) . ' WHERE id = ?', $params);
+        // 换了目标地址：清掉旧的失效标记，等下一批检测重新确认
+        if (isset($newUrl) && trim((string) $row['share_url']) !== $newUrl) {
+            link_reset_state((int) $row['id']);
+        }
 
         api_out(0, 'ok', [
             'short_url'  => short_link($code),

@@ -21,12 +21,18 @@ $userFields = [
     'ref_bonus'     => ['邀请奖励额度', '好友通过邀请链接注册后，双方各得多少条', 2],
 ];
 
-// 开关（1 开 / 0 关）
-$switchFields = [
-    'allow_register'  => ['开放注册', '关闭后前台不能自助注册，只能由后台「用户管理」建号', 1],
-    'show_ref'        => ['邀请按钮', '关闭后个人资料页隐藏「推荐有礼」卡片与「邀请获取」入口', 1],
-    'mobile_redirect' => ['移动端自动跳转', '手机访问短链时直接 302 跳到网盘分享地址（电脑端仍显示扫码引导页）', 1],
-    'auto_fetch_title' => ['自动获取资源名称', '创建短链时若识别不到名称，自动去网盘抓取（夸克/百度可抓，迅雷需人工填写）', 1],
+// 开关（1 开 / 0 关）—— 按页签分组保存
+$siteSwitchFields = [
+    'mobile_redirect'  => ['移动端自动跳转', '手机访问短链时直接 302 跳到网盘分享地址（电脑端仍显示扫码引导页）', 1],
+    'auto_fetch_title' => ['自动获取资源名称', '创建短链时若识别不到名称，自动去网盘抓取（夸克/百度可直接抓；迅雷要在失效检测里配置无头浏览器）', 1],
+];
+$userSwitchFields = [
+    'allow_register' => ['开放注册', '关闭后前台不能自助注册，只能由后台「用户管理」建号', 1],
+    'show_ref'       => ['邀请按钮', '关闭后个人资料页隐藏「推荐有礼」卡片与「邀请获取」入口', 1],
+];
+$linkSwitchFields = [
+    'link_check'      => ['失效检测', '定期检测短链目标是否失效；失效的在列表标记「已失效」，前台显示失效提示页', 1],
+    'link_block_dead' => ['失效后拦截访问', '关闭后已失效的短链照常显示落地页、照常跳转网盘，只在列表里标记', 1],
 ];
 
 // 极验 V4（文本型）
@@ -36,13 +42,56 @@ $captchaFields = [
     'geetest_key' => ['captcha_key', '同上页面的 Key，仅服务端使用，不会输出到前端', ''],
 ];
 
+// 页签定义：key => 名称
+$tabs = [
+    'basic'     => '基本设置',
+    'user'      => '用户与额度',
+    'captcha'   => '登录验证',
+    'linkcheck' => '失效检测',
+    'admin'     => '后台入口与安全',
+    'system'    => '系统升级',
+];
+$tabField = function (string $tab): string {
+    return '<input type="hidden" name="_tab" value="' . e($tab) . '">';
+};
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postedTab = (string) ($_POST['_tab'] ?? '');
+    $backTab   = isset($tabs[$postedTab]) ? $postedTab : 'basic';
+
     if (!csrf_verify()) {
         flash('页面已过期，请重试。', 'err');
     } else {
-        $action = (string) ($_POST['action'] ?? 'site');
+        $action = (string) ($_POST['action'] ?? 'site_basic');
 
-        if ($action === 'site') {
+        if ($action === 'site_basic') {
+            foreach ($fields as $key => $meta) {
+                if (in_array($key, ['admin_alias', 'admin_path'], true)) {
+                    continue;
+                }
+                set_setting($key, trim((string) ($_POST[$key] ?? '')));
+            }
+            foreach ($siteSwitchFields as $key => $meta) {
+                set_setting($key, (string) ((int) ($_POST[$key] ?? 0) === 1 ? 1 : 0));
+            }
+            flash('基本设置已保存。');
+            $backTab = 'basic';
+        } elseif ($action === 'site_user') {
+            foreach ($userSwitchFields as $key => $meta) {
+                set_setting($key, (string) ((int) ($_POST[$key] ?? 0) === 1 ? 1 : 0));
+            }
+            foreach ($userFields as $key => $meta) {
+                set_setting($key, (string) max(0, (int) ($_POST[$key] ?? 0)));
+            }
+            flash('用户与额度设置已保存。');
+            $backTab = 'user';
+        } elseif ($action === 'site_captcha') {
+            foreach ($captchaFields as $key => $meta) {
+                set_setting($key, trim((string) ($_POST[$key] ?? '')));
+            }
+            flash('登录验证设置已保存。');
+            $backTab = 'captcha';
+        } elseif ($action === 'site_admin') {
             // 后台别名：只允许字母数字下划线短横线，且不能和保留路径冲突
             $aliasRaw = trim((string) ($_POST['admin_alias'] ?? ''), '/ ');
             $aliasErr = '';
@@ -53,30 +102,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $aliasErr = '「' . $aliasRaw . '」是系统保留路径，请换一个。';
                 }
             }
-            $_POST['admin_alias'] = $aliasRaw;
+            $adminPath = trim((string) ($_POST['admin_path'] ?? ''));
+            set_setting('admin_path', $adminPath !== '' ? $adminPath : 'admin');
 
-            foreach ($fields as $key => $meta) {
-                if ($key === 'admin_alias' && $aliasErr !== '') {
-                    continue; // 非法别名不写入
-                }
-                set_setting($key, trim((string) ($_POST[$key] ?? '')));
-            }
-            foreach ($userFields as $key => $meta) {
-                set_setting($key, (string) max(0, (int) ($_POST[$key] ?? 0)));
-            }
-            foreach ($switchFields as $key => $meta) {
-                set_setting($key, (string) ((int) ($_POST[$key] ?? 0) === 1 ? 1 : 0));
-            }
-            foreach ($captchaFields as $key => $meta) {
-                set_setting($key, trim((string) ($_POST[$key] ?? '')));
-            }
-            if (!empty($aliasErr)) {
+            if ($aliasErr !== '') {
                 flash($aliasErr, 'err');
-            } elseif ($aliasRaw !== '') {
-                flash('已保存。新的后台地址：' . site_origin() . base_path() . '/' . $aliasRaw . '/（原 /admin/ 已隐藏）');
             } else {
-                flash('已保存。后台地址恢复为默认的 /admin/login.php');
+                set_setting('admin_alias', $aliasRaw);
+                if ($aliasRaw !== '') {
+                    flash('已保存。新的后台地址：' . site_origin() . base_path() . '/' . $aliasRaw . '/（原 /admin/ 已隐藏）');
+                } else {
+                    flash('已保存。后台地址恢复为默认的 /admin/login.php');
+                }
             }
+            $backTab = 'admin';
         } elseif ($action === 'upgrade') {
             $r = run_migrations(db(), (string) config('db.driver'), true);
             if ($r['errors']) {
@@ -86,6 +125,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 flash('数据库已是最新版本，无需升级。');
             }
+            $backTab = 'system';
+        } elseif ($action === 'linkcheck') {
+            set_setting('link_check_hours', (string) max(1, min(720, (int) ($_POST['link_check_hours'] ?? 24))));
+            set_setting('link_check_batch', (string) max(1, min(200, (int) ($_POST['link_check_batch'] ?? 20))));
+            foreach ($linkSwitchFields as $key => $meta) {
+                set_setting($key, (string) ((int) ($_POST[$key] ?? 0) === 1 ? 1 : 0));
+            }
+            flash('失效检测设置已保存。');
+            $backTab = 'linkcheck';
+        } elseif ($action === 'xlchrome') {
+            set_setting('xunlei_chrome', xl_chrome_clean_path((string) ($_POST['xunlei_chrome'] ?? '')));
+            set_setting('xunlei_chrome_args', trim((string) ($_POST['xunlei_chrome_args'] ?? '')));
+            if (xl_chrome_enabled()) {
+                flash('迅雷检测设置已保存（' . xl_chrome_path() . '），点「运行配置自检」确认浏览器能启动。');
+            } elseif (strcasecmp(xl_chrome_setting(), 'auto') === 0) {
+                flash('已保存，但自动探测没找到 Chrome / Chromium / Edge，请手动填写浏览器路径。');
+            } else {
+                flash('已保存，迅雷的无头浏览器检测已关闭。');
+            }
+            $backTab = 'linkcheck';
+        } elseif ($action === 'run_check') {
+            $r = link_check_run(link_check_batch(), 30);
+            flash('已检测 ' . $r['checked'] . ' 条：正常 ' . $r['ok'] . '、已失效 ' . $r['dead'] . '、无法确认 ' . $r['unknown']
+                . ($r['left'] > 0 ? '；还有 ' . $r['left'] . ' 条待检，再点一次会继续' : '') . '。');
+            $backTab = 'linkcheck';
         } elseif ($action === 'password') {
             $admin = current_admin();
             $old   = (string) ($_POST['old_password'] ?? '');
@@ -99,222 +163,518 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($new !== $again) {
                 flash('两次输入的新密码不一致。', 'err');
             } else {
-                db_exec('UPDATE hl_admins SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), (int) $admin['id']]);
+                $hash = password_hash($new, PASSWORD_DEFAULT);
+                db_exec('UPDATE hl_admins SET password_hash = ? WHERE id = ?', [$hash, (int) $admin['id']]);
+                // 该管理员同时是前台用户（邮箱同名）时，同步用户密码，保持两边一致
+                db_exec('UPDATE hl_users SET password_hash = ? WHERE email = ? AND is_admin = 1', [$hash, (string) $admin['username']]);
                 flash('登录密码已更新。');
             }
+            $backTab = 'admin';
         }
     }
-    header('Location: ' . admin_url('settings.php'));
+    header('Location: ' . admin_url('settings.php') . '?tab=' . rawurlencode($backTab));
     exit;
 }
 
-admin_head('站点设置', 'settings');
-?>
-<?php
+$activeTab = (string) ($_GET['tab'] ?? '');
+if (isset($_GET['check'])) {
+    $activeTab = 'captcha';
+}
+if (isset($_GET['xlcheck'])) {
+    $activeTab = 'linkcheck';
+}
+if (!isset($tabs[$activeTab])) {
+    $activeTab = 'basic';
+}
+
 $dbVer     = hl_db_version(db());
 $latestVer = hl_latest_version();
 $upToDate  = $dbVer >= $latestVer;
+
+admin_head('站点设置', 'settings');
 ?>
 <div class="page-head">
   <h1>站点设置</h1>
-  <span class="sub">这些内容会同步到前台落地页的页脚与 SEO 信息</span>
+  <span class="sub">按分类切换，保存只影响当前分组</span>
 </div>
 
-<div class="card">
-  <h2 style="font-size:15px;margin:0 0 14px">系统升级</h2>
-  <table>
-    <tr><th style="width:140px">代码版本</th><td>v<?= e(HL_VERSION) ?>（数据库结构 v<?= $latestVer ?>）· 构建 <?= e(HL_BUILD) ?></td></tr>
-    <tr><th>数据库版本</th>
-      <td>
-        v<?= $dbVer ?>
-        <?php if ($upToDate): ?>
-          <span class="tag" style="margin-left:8px">已是最新</span>
+<nav class="set-tabs" id="setTabs" data-active="<?= e($activeTab) ?>">
+  <?php foreach ($tabs as $tk => $tlabel): ?>
+    <?php
+    $tdot = '';
+    if ($tk === 'captcha') {
+        $tdot = geetest_enabled() ? 'on' : 'off';
+    } elseif ($tk === 'linkcheck') {
+        $tdot = link_check_enabled() ? 'on' : 'off';
+    }
+    ?>
+    <a class="set-tab<?= $activeTab === $tk ? ' on' : '' ?>" data-pane="<?= e($tk) ?>" href="<?= e(admin_url('settings.php')) ?>?tab=<?= e($tk) ?>">
+      <?= e($tlabel) ?><?php if ($tdot !== ''): ?><i class="<?= e($tdot) ?>" title="<?= $tdot === 'on' ? '已启用' : '未启用' ?>"></i><?php endif; ?>
+    </a>
+  <?php endforeach; ?>
+</nav>
+
+<!-- 基本设置 -->
+<section class="set-pane<?= $activeTab === 'basic' ? ' on' : '' ?>" data-pane="basic">
+  <form method="post" class="card" autocomplete="off">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="site_basic">
+    <?= $tabField('basic') ?>
+    <h2 class="sec"><b></b>站点信息</h2>
+    <p class="sec-desc">这些内容会同步到前台落地页的页脚与 SEO 信息。</p>
+    <div class="grid2">
+      <?php foreach ($fields as $key => $meta): ?>
+      <?php if (in_array($key, ['admin_alias', 'admin_path'], true)) { continue; } ?>
+      <div class="field">
+        <label for="<?= e($key) ?>"><?= e($meta[0]) ?><?php if ($meta[1] !== ''): ?><span class="hint"><?= e($meta[1]) ?></span><?php endif; ?></label>
+        <input class="input" id="<?= e($key) ?>" name="<?= e($key) ?>" type="text" value="<?= e(setting($key, '')) ?>">
+      </div>
+      <?php endforeach; ?>
+    </div>
+
+    <h2 class="sec" style="margin-top:8px"><b></b>短链行为</h2>
+    <div class="grid2">
+      <?php foreach ($siteSwitchFields as $key => $meta): ?>
+      <div class="field">
+        <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
+        <select class="input" id="<?= e($key) ?>" name="<?= e($key) ?>">
+          <option value="1" <?= (int) setting($key, $meta[2]) === 1 ? 'selected' : '' ?>>开启</option>
+          <option value="0" <?= (int) setting($key, $meta[2]) === 0 ? 'selected' : '' ?>>关闭</option>
+        </select>
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <button class="btn primary" type="submit">保存基本设置</button>
+  </form>
+</section>
+
+<!-- 用户与额度 -->
+<section class="set-pane<?= $activeTab === 'user' ? ' on' : '' ?>" data-pane="user">
+  <form method="post" class="card" autocomplete="off">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="site_user">
+    <?= $tabField('user') ?>
+    <h2 class="sec"><b></b>注册与邀请</h2>
+    <p class="sec-desc">前台用户注册开关、邀请入口与额度规则。</p>
+    <div class="grid2">
+      <?php foreach ($userSwitchFields as $key => $meta): ?>
+      <div class="field">
+        <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
+        <select class="input" id="<?= e($key) ?>" name="<?= e($key) ?>">
+          <option value="1" <?= (int) setting($key, $meta[2]) === 1 ? 'selected' : '' ?>>开启</option>
+          <option value="0" <?= (int) setting($key, $meta[2]) === 0 ? 'selected' : '' ?>>关闭</option>
+        </select>
+      </div>
+      <?php endforeach; ?>
+      <?php foreach ($userFields as $key => $meta): ?>
+      <div class="field">
+        <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
+        <input class="input" id="<?= e($key) ?>" name="<?= e($key) ?>" type="number" min="0"
+               value="<?= (int) setting($key, $meta[2]) ?>">
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <button class="btn primary" type="submit">保存用户设置</button>
+  </form>
+</section>
+
+<!-- 登录验证 -->
+<section class="set-pane<?= $activeTab === 'captcha' ? ' on' : '' ?>" data-pane="captcha" id="captcha">
+  <form method="post" class="card" autocomplete="off">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="site_captcha">
+    <?= $tabField('captcha') ?>
+    <h2 class="sec"><b></b>登录验证（极验 V4）
+      <?php if (geetest_enabled()): ?><span class="tag" style="margin-left:4px">已启用</span><?php else: ?><span class="tag off" style="margin-left:4px">未启用</span><?php endif; ?>
+    </h2>
+    <div class="alert ok" style="font-size:12px">
+      启用后，用户登录 / 注册需先通过极验行为验证。密钥在
+      <a href="https://console.geetest.com/sensebot/" target="_blank" rel="noopener">极验控制台</a>
+      → 行为验证 4.0 → 应用信息里获取。未填写 ID/Key 时自动跳过验证。<br>
+      填好 <code>captcha_id</code> 后打开登录页即可看到「点击按钮开始验证」，v4 不要求绑定域名。
+    </div>
+    <?php if (isset($_GET['check'])): ?>
+      <?php $rows = geetest_selftest(); ?>
+      <table style="margin-bottom:14px">
+        <?php foreach ($rows as $r): ?>
+        <tr>
+          <td style="width:230px"><?= e($r[0]) ?></td>
+          <td style="width:60px"><span style="color:<?= $r[1] ? '#0a8f4d' : '#c22a24' ?>"><?= $r[1] ? '正常' : '异常' ?></span></td>
+          <td class="hint" style="word-break:break-all"><?= e($r[2]) ?></td>
+        </tr>
+        <?php endforeach; ?>
+      </table>
+    <?php endif; ?>
+    <div class="grid2">
+      <?php foreach ($captchaFields as $key => $meta): ?>
+      <div class="field">
+        <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
+        <?php if ($key === 'geetest_on'): ?>
+          <select class="input" id="<?= e($key) ?>" name="<?= e($key) ?>">
+            <option value="1" <?= (int) setting($key, $meta[2]) === 1 ? 'selected' : '' ?>>开启</option>
+            <option value="0" <?= (int) setting($key, $meta[2]) === 0 ? 'selected' : '' ?>>关闭</option>
+          </select>
         <?php else: ?>
-          <span class="tag off" style="margin-left:8px;color:#c22a24;background:#fff5f5">需要升级</span>
+          <input class="input" id="<?= e($key) ?>" name="<?= e($key) ?>" type="text" value="<?= e(setting($key, $meta[2])) ?>">
         <?php endif; ?>
-      </td>
-    </tr>
-  </table>
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <p class="hint" style="margin:-4px 0 8px">
+      <a class="btn sm" href="<?= e(admin_url('settings.php')) ?>?tab=captcha&check=1#captcha">运行配置自检</a>
+      <span style="margin-left:8px">检测服务器到极验的连通性与配置完整性</span>
+    </p>
+    <p class="hint" style="margin:0 0 14px">
+      当前状态：
+      <?php if (geetest_enabled()): ?>
+        <b style="color:#0a8f4d">已启用</b>，登录 / 注册页会弹出极验验证框
+      <?php else: ?>
+        <b style="color:#e0322b">未启用</b> ——
+        <?php
+          $g = geetest_conf();
+          $miss = [];
+          if ($g['id'] === '')  { $miss[] = 'captcha_id'; }
+          if ($g['key'] === '') { $miss[] = 'captcha_key'; }
+          if (!$g['on'])        { $miss[] = '启用极验验证 = 1'; }
+          echo e(implode(' / ', $miss) . ' 未填写');
+        ?>
+      <?php endif; ?>
+    </p>
+    <button class="btn primary" type="submit">保存登录验证设置</button>
+  </form>
+</section>
 
-  <p class="hint" style="margin:12px 0 14px">
-    上传新版本后，<b>刷新任意页面都会被强制跳转到升级页</b>，必须完成升级才能继续使用。
-    这里也可以手动执行一次结构检查，重复执行是安全的。
-  </p>
-
-  <form method="get" action="<?= e(admin_url('upgrade.php')) ?>">
-    <button class="btn <?= $upToDate ? '' : 'primary' ?>" type="submit">
-      <?= $upToDate ? '打开系统升级页' : '去升级（必须完成）' ?>
-    </button>
+<!-- 失效检测 -->
+<section class="set-pane<?= $activeTab === 'linkcheck' ? ' on' : '' ?>" data-pane="linkcheck" id="linkcheck">
+  <?php
+  $ckLast    = (string) setting('link_check_last', '');
+  $ckPending = link_check_pending();
+  $ckKey     = cron_key(true);   // 第一次打开时自动生成
+  $ckCronUrl = site_origin() . base_path() . '/cron.php?key=' . $ckKey;
+  $ckCanBg   = link_check_can_background();
+  $ckOn      = link_check_enabled();
+  ?>
+  <form method="post" class="card" autocomplete="off">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="linkcheck">
+    <?= $tabField('linkcheck') ?>
+    <h2 class="sec"><b></b>失效检测
+      <?php if ($ckOn): ?><span class="tag" style="margin-left:4px">已开启</span><?php else: ?><span class="tag off" style="margin-left:4px">已关闭</span><?php endif; ?>
+    </h2>
+    <div class="alert <?= $ckOn ? 'ok' : 'err' ?>" style="font-size:12px">
+      <?php if ($ckOn): ?>
+        定期访问短链的目标地址，确认分享还在不在。只有拿到「确定失效」的信号才标记（并当场复核），
+        超时、风控一律记为「无法确认」。支持夸克、百度网盘与普通链接；
+        <?php if (xl_chrome_enabled()): ?>
+          迅雷已启用无头浏览器检测（见下方）。
+        <?php else: ?>
+          迅雷要人机验证，配置下方的无头浏览器（Chrome / Chromium / Edge）后才能检测。
+        <?php endif; ?>
+      <?php else: ?>
+        失效检测当前是<b>关闭</b>状态：不会自动检测，已标记的资源也不会再更新。把上方「失效检测」改为开启并保存即可开启。
+      <?php endif; ?>
+    </div>
+    <div class="grid2">
+      <?php foreach ($linkSwitchFields as $key => $meta): ?>
+      <div class="field">
+        <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
+        <select class="input" id="<?= e($key) ?>" name="<?= e($key) ?>">
+          <option value="1" <?= (int) setting($key, $meta[2]) === 1 ? 'selected' : '' ?>>开启</option>
+          <option value="0" <?= (int) setting($key, $meta[2]) === 0 ? 'selected' : '' ?>>关闭</option>
+        </select>
+      </div>
+      <?php endforeach; ?>
+      <div class="field">
+        <label for="link_check_hours">检测间隔（小时）<span class="hint">每条链接多久检测一次，建议 24</span></label>
+        <input class="input" id="link_check_hours" name="link_check_hours" type="number" min="1" max="720" value="<?= (int) setting('link_check_hours', 24) ?>">
+      </div>
+      <div class="field">
+        <label for="link_check_batch">每批检测条数<span class="hint">每次最多检测多少条，建议 20；链接很多可调大</span></label>
+        <input class="input" id="link_check_batch" name="link_check_batch" type="number" min="1" max="200" value="<?= (int) setting('link_check_batch', 20) ?>">
+      </div>
+    </div>
+    <button class="btn primary" type="submit">保存检测设置</button>
   </form>
 
-  <details style="margin-top:14px">
-    <summary style="cursor:pointer;color:#5b6472;font-size:13px">查看迁移记录</summary>
-    <table style="margin-top:10px">
-      <?php foreach (hl_migrations() as $v => $m): ?>
-      <tr>
-        <td style="width:56px">v<?= (int) $v ?></td>
-        <td><?= e($m['title']) ?></td>
-        <td style="width:80px;text-align:right">
-          <?php if ((int) $v <= $dbVer): ?>
-            <span style="color:#0a8f4d">已应用</span>
+  <div class="card">
+    <h2 class="sec"><b></b>触发与运行</h2>
+    <table>
+      <tr><th style="width:180px">上次检测</th><td><?= $ckLast !== '' ? e($ckLast) : '还没有运行过' ?></td></tr>
+      <tr><th>待检测</th>
+        <td>
+          <?= $ckPending ?> 条
+          <?php if ($ckPending > 0): ?><span class="hint">下次触发时检测其中 <?= min($ckPending, link_check_batch()) ?> 条，分批进行，避免请求网盘太频繁</span><?php endif; ?>
+        </td>
+      </tr>
+      <tr><th>访客触发</th>
+        <td>
+          <?php if ($ckCanBg): ?>
+            <span style="color:#0a8f4d">可用</span> —— 有人访问前台时后台自动检测一小批（两次之间间隔 5 分钟，不拖慢访客）
           <?php else: ?>
-            <span style="color:#c22a24">待应用</span>
+            <span style="color:#c22a24">当前环境不支持</span>（非 PHP-FPM 运行）—— 请务必配置下面的定时任务
           <?php endif; ?>
         </td>
       </tr>
-      <?php endforeach; ?>
     </table>
-  </details>
-</div>
 
-<form method="post" class="card">
-  <?= csrf_field() ?>
-  <input type="hidden" name="action" value="site">
+    <p class="hint" style="margin:14px 0 8px">
+      <b>推荐配置定时任务</b>：宝塔 → 计划任务 → 添加任务 → 任务类型「访问 URL」，填下面的地址，建议每 10 分钟执行一次。
+    </p>
+    <p style="margin:0 0 6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="code" style="word-break:break-all;min-width:0;max-width:100%"><?= e($ckCronUrl) ?></span>
+      <button class="btn sm" type="button" data-copy="<?= e($ckCronUrl) ?>">复制</button>
+    </p>
+    <p style="margin:0" class="hint">有服务器终端的话也可以用「Shell 脚本」类型的任务，不需要密钥：<span class="code" style="word-break:break-all">php <?= e(HL_ROOT) ?>/cron.php</span></p>
 
-  <div class="grid2">
-    <?php foreach ($fields as $key => $meta): ?>
-    <?php if (in_array($key, ['admin_alias', 'admin_path'], true)) { continue; } ?>
-    <div class="field">
-      <label for="<?= e($key) ?>"><?= e($meta[0]) ?><?php if ($meta[1] !== ''): ?><span class="hint"><?= e($meta[1]) ?></span><?php endif; ?></label>
-      <input class="input" id="<?= e($key) ?>" name="<?= e($key) ?>" type="text" value="<?= e(setting($key, '')) ?>">
+    <div style="margin-top:14px">
+      <form method="post" style="display:inline">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="run_check">
+        <?= $tabField('linkcheck') ?>
+        <button class="btn sm primary" type="submit">立即检测一批</button>
+      </form>
+      <span class="hint" style="margin-left:8px">不想等定时任务时手动跑一批（最多 <?= link_check_batch() ?> 条）</span>
     </div>
-    <?php endforeach; ?>
+    <p class="hint" style="margin:10px 0 0">
+      密钥泄露时：在数据库里删掉 <code>hl_settings</code> 表的 <code>cron_key</code> 一行，再打开本页会自动生成新的。
+    </p>
   </div>
 
-  <h2 style="font-size:15px;margin:20px 0 14px">后台入口</h2>
-  <div class="grid2">
-    <div class="field">
-      <label for="admin_alias">后台访问入口 <span class="hint">自定义别名，如 mypanel</span></label>
-      <input class="input" id="admin_alias" name="admin_alias" type="text" maxlength="32"
-             value="<?= e((string) setting('admin_alias', '')) ?>"
-             placeholder="留空则用默认地址">
+  <div class="card" id="xlchrome">
+    <h2 class="sec"><b></b>迅雷检测（无头浏览器）
+      <?php if (xl_chrome_enabled()): ?><span class="tag" style="margin-left:4px">已启用</span><?php else: ?><span class="tag off" style="margin-left:4px">未启用</span><?php endif; ?>
+    </h2>
+    <div class="alert <?= xl_chrome_enabled() ? 'ok' : 'warn' ?>" style="font-size:12px">
+      迅雷分享的接口要过人机验证，直接请求拿不到数据。填入<b>任意 Chromium 内核浏览器</b>
+      （Chrome / Chromium / Microsoft Edge / Brave 都行）的路径，或填 <code>auto</code> 自动探测常见安装位置后，
+      系统会用无头浏览器打开官方分享页，读出<b>文件名</b>（创建短链时自动填名称）和<b>分享状态</b>（失效检测）。<br>
+      需要服务器已安装浏览器且允许 <code>proc_open</code>（或 <code>exec</code>）；同一时刻只跑一个浏览器，每条约 1~3 秒，
+      虚拟主机一般用不了。遇到人工验证或网络异常只记「无法确认」，不会误标失效。<br>
+      <b>宝塔面板</b>：先到「软件商店 → PHP → 设置 → 禁用函数」删掉 <code>proc_open</code>、<code>proc_get_status</code>、
+      <code>proc_terminate</code>、<code>proc_close</code>，再在终端里装好 Chromium 内核浏览器（安装命令见 README 4.1.2）。
+      <?php if (!xl_chrome_enabled()): ?><br><b>当前未启用</b>：迅雷链接记为「无法确认」，名称需手动填写。<?php endif; ?>
     </div>
-    <div class="field">
-      <label for="admin_path">后台目录名 <span class="hint">一般不用改</span></label>
-      <input class="input" id="admin_path" name="admin_path" type="text" maxlength="32"
-             value="<?= e((string) setting('admin_path', 'admin')) ?>"
-             placeholder="admin">
-    </div>
-  </div>
-  <?php $aliasNow = trim((string) setting('admin_alias', ''), '/ '); ?>
-  <div class="alert <?= $aliasNow !== '' ? 'ok' : 'warn' ?>" style="font-size:12.5px;line-height:1.7;margin-top:-4px">
-    <b>当前后台地址：</b>
-    <?php if ($aliasNow !== ''): ?>
-      <code><?= e(site_origin() . base_path()) ?>/<?= e($aliasNow) ?>/</code>
-      ← 后台所有页面都在这个路径下（地址栏不会再跳 /admin）。<br>
-      <span style="color:#8a6516">
-        <b>请用这个地址进入，结尾的 / 不能省，也不要再加 index.php</b>——
-        Nginx 会把所有 <code>.php</code> 结尾的地址直接交给 PHP-FPM 执行，
-        而 <code>/<?= e($aliasNow) ?>/index.php</code> 这个文件并不存在，所以会 404。
-        进入后页面内的链接都会自动保持无扩展名形式。<br>
-        真实的 <code>/admin/</code> 目录已对外返回 404。改别名前请先记下新地址；
-        万一填错进不去，用 phpMyAdmin 执行 <code>UPDATE hl_settings SET v='' WHERE k='admin_alias';</code> 即可恢复默认。
-      </span>
-    <?php else: ?>
-      <code><?= e(site_origin() . base_path()) ?>/admin/login.php</code>（未设置别名）<br>
-      <span style="color:#8a6516">填写上面的「后台访问入口」后，后台会整体迁移到该路径，原 /admin 自动隐藏。</span>
+    <form method="post" autocomplete="off">
+      <?= csrf_field() ?>
+      <input type="hidden" name="action" value="xlchrome">
+      <?= $tabField('linkcheck') ?>
+      <div class="grid2">
+        <div class="field">
+          <label for="xunlei_chrome">浏览器路径<span class="hint">Chrome / Chromium / Microsoft Edge 均可；填 auto 自动探测，留空即关闭</span></label>
+          <input class="input" id="xunlei_chrome" name="xunlei_chrome" type="text" value="<?= e((string) setting('xunlei_chrome', '')) ?>" placeholder="/usr/bin/chromium 或 auto">
+        </div>
+        <div class="field">
+          <label for="xunlei_chrome_args">附加启动参数<span class="hint">可选，空格分隔；PHP 以 root 运行、或容器 / OpenVZ 主机上浏览器沙箱起不来时填 --no-sandbox</span></label>
+          <input class="input" id="xunlei_chrome_args" name="xunlei_chrome_args" type="text" value="<?= e((string) setting('xunlei_chrome_args', '')) ?>" placeholder="--no-sandbox">
+        </div>
+      </div>
+      <button class="btn primary" type="submit">保存迅雷检测设置</button>
+    </form>
+    <?php if (strcasecmp(xl_chrome_setting(), 'auto') === 0): ?>
+      <p class="hint" style="margin:10px 0 0">
+        自动探测：<?= xl_chrome_path() !== ''
+          ? '已找到 <code>' . e(xl_chrome_path()) . '</code>'
+          : '没找到 Chrome / Chromium / Edge，请手动填写路径' . (xl_open_basedir_on() ? '（站点开了 open_basedir，自动探测可能查不到系统目录）' : '') ?>
+      </p>
     <?php endif; ?>
-  </div>
-
-  <h2 style="font-size:15px;margin:20px 0 14px">用户中心</h2>
-  <div class="grid2">
-    <?php foreach ($switchFields as $key => $meta): ?>
-    <div class="field">
-      <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
-      <select class="input" id="<?= e($key) ?>" name="<?= e($key) ?>">
-        <option value="1" <?= (int) setting($key, $meta[2]) === 1 ? 'selected' : '' ?>>开启</option>
-        <option value="0" <?= (int) setting($key, $meta[2]) === 0 ? 'selected' : '' ?>>关闭</option>
-      </select>
-    </div>
-    <?php endforeach; ?>
-    <?php foreach ($userFields as $key => $meta): ?>
-    <div class="field">
-      <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
-      <input class="input" id="<?= e($key) ?>" name="<?= e($key) ?>" type="number" min="0"
-             value="<?= (int) setting($key, $meta[2]) ?>">
-    </div>
-    <?php endforeach; ?>
-  </div>
-
-  <h2 id="captcha" style="font-size:15px;margin:20px 0 14px">登录验证（极验 V4）</h2>
-  <?php if (isset($_GET['check'])): ?>
-    <?php $rows = geetest_selftest(); ?>
-    <table style="margin-bottom:14px">
-      <?php foreach ($rows as $r): ?>
-      <tr>
-        <td style="width:230px"><?= e($r[0]) ?></td>
-        <td style="width:60px"><span style="color:<?= $r[1] ? '#0a8f4d' : '#c22a24' ?>"><?= $r[1] ? '正常' : '异常' ?></span></td>
-        <td class="hint" style="word-break:break-all"><?= e($r[2]) ?></td>
-      </tr>
-      <?php endforeach; ?>
-    </table>
-  <?php endif; ?>
-  <div class="alert ok" style="font-size:12px">
-    启用后，用户登录 / 注册需先通过极验行为验证。密钥在
-    <a href="https://console.geetest.com/sensebot/" target="_blank" rel="noopener">极验控制台</a>
-    → 行为验证 4.0 → 应用信息里获取。未填写 ID/Key 时自动跳过验证。<br>
-    填好 <code>captcha_id</code> 后打开登录页即可看到「点击按钮开始验证」，v4 不要求绑定域名。
-  </div>
-  <div class="grid2">
-    <?php foreach ($captchaFields as $key => $meta): ?>
-    <div class="field">
-      <label for="<?= e($key) ?>"><?= e($meta[0]) ?><span class="hint"><?= e($meta[1]) ?></span></label>
-      <input class="input" id="<?= e($key) ?>" name="<?= e($key) ?>" type="text" value="<?= e(setting($key, $meta[2])) ?>">
-    </div>
-    <?php endforeach; ?>
-  </div>
-  <p class="hint" style="margin:-4px 0 8px">
-    <a class="btn sm" href="<?= e(admin_url('settings.php')) ?>?check=1#captcha">运行配置自检</a>
-    <span style="margin-left:8px">检测服务器到极验的连通性与配置完整性</span>
-  </p>
-  <p class="hint" style="margin:0 0 14px">
-    当前状态：
-    <?php if (geetest_enabled()): ?>
-      <b style="color:#0a8f4d">已启用</b>，登录 / 注册页会弹出极验验证框
-    <?php else: ?>
-      <b style="color:#e0322b">未启用</b> ——
+    <form method="get" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px">
+      <input class="input" style="flex:1 1 420px;width:auto;max-width:640px" name="xl_url" value="<?= e((string) ($_GET['xl_url'] ?? '')) ?>" placeholder="可选：填一条迅雷分享链接，顺便验证取文件名和失效判断">
+      <input type="hidden" name="tab" value="linkcheck">
+      <input type="hidden" name="xlcheck" value="1">
+      <button class="btn sm" type="submit">运行配置自检</button>
+    </form>
+    <?php if (isset($_GET['xlcheck'])): ?>
       <?php
-        $g = geetest_conf();
-        $miss = [];
-        if ($g['id'] === '')  { $miss[] = 'captcha_id'; }
-        if ($g['key'] === '') { $miss[] = 'captcha_key'; }
-        if (!$g['on'])        { $miss[] = '启用极验验证 = 1'; }
-        echo e(implode(' / ', $miss) . ' 未填写');
+      $xlRows  = xl_chrome_selftest((string) ($_GET['xl_url'] ?? ''));
+      $xlLevel = ['ok' => ['正常', '#0a8f4d'], 'bad' => ['异常', '#c22a24'], 'warn' => ['注意', '#b7791f'], 'info' => ['说明', '#5b6472']];
       ?>
+      <table style="margin-top:12px">
+        <?php foreach ($xlRows as $xr): ?>
+        <tr>
+          <td style="width:150px"><?= e($xr[0]) ?></td>
+          <td style="width:60px"><span style="color:<?= $xlLevel[$xr[1]][1] ?>"><?= $xlLevel[$xr[1]][0] ?></span></td>
+          <td class="hint" style="word-break:break-all"><?= e($xr[2]) ?></td>
+        </tr>
+        <?php endforeach; ?>
+      </table>
     <?php endif; ?>
-  </p>
-
-  <button class="btn primary" type="submit">保存设置</button>
-</form>
-
-<form method="post" class="card" autocomplete="off">
-  <?= csrf_field() ?>
-  <input type="hidden" name="action" value="password">
-  <h2 style="font-size:15px;margin:0 0 14px;">修改登录密码</h2>
-  <div class="grid2">
-    <div class="field">
-      <label for="old_password">当前密码</label>
-      <input class="input" id="old_password" name="old_password" type="password" required>
-    </div>
-    <div class="field">
-      <label for="new_password">新密码 <span class="hint">至少 8 位</span></label>
-      <input class="input" id="new_password" name="new_password" type="password" required minlength="8">
-    </div>
-    <div class="field">
-      <label for="confirm_password">确认新密码</label>
-      <input class="input" id="confirm_password" name="confirm_password" type="password" required minlength="8">
-    </div>
   </div>
-  <button class="btn primary" type="submit">更新密码</button>
-</form>
+</section>
 
-<div class="card">
-  <h2 style="font-size:15px;margin:0 0 10px;">运行环境</h2>
-  <table>
-    <tr><th style="width:180px">PHP 版本</th><td><?= e(PHP_VERSION) ?></td></tr>
-    <tr><th>数据库驱动</th><td><?= e(config('db.driver')) ?></td></tr>
-    <tr><th>安装时间</th><td><?= e(setting('installed_at', '—')) ?></td></tr>
-    <tr><th>落地页目录</th><td><?= e(base_path() === '' ? '/' : base_path()) ?></td></tr>
-  </table>
-</div>
+<!-- 后台入口与安全 -->
+<section class="set-pane<?= $activeTab === 'admin' ? ' on' : '' ?>" data-pane="admin">
+  <form method="post" class="card" autocomplete="off">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="site_admin">
+    <?= $tabField('admin') ?>
+    <h2 class="sec"><b></b>后台入口</h2>
+    <p class="sec-desc">可以把后台整体搬到自定义路径，设置后真实的 /admin/ 目录对外返回 404。</p>
+    <div class="grid2">
+      <div class="field">
+        <label for="admin_alias">后台访问入口 <span class="hint">自定义别名，如 mypanel</span></label>
+        <input class="input" id="admin_alias" name="admin_alias" type="text" maxlength="32"
+               value="<?= e((string) setting('admin_alias', '')) ?>"
+               placeholder="留空则用默认地址">
+      </div>
+      <div class="field">
+        <label for="admin_path">后台目录名 <span class="hint">一般不用改</span></label>
+        <input class="input" id="admin_path" name="admin_path" type="text" maxlength="32"
+               value="<?= e((string) setting('admin_path', 'admin')) ?>"
+               placeholder="admin">
+      </div>
+    </div>
+    <?php $aliasNow = trim((string) setting('admin_alias', ''), '/ '); ?>
+    <div class="alert <?= $aliasNow !== '' ? 'ok' : 'warn' ?>" style="font-size:12.5px;line-height:1.7;margin-top:-4px">
+      <b>当前后台地址：</b>
+      <?php if ($aliasNow !== ''): ?>
+        <code><?= e(site_origin() . base_path()) ?>/<?= e($aliasNow) ?>/</code>
+        ← 后台所有页面都在这个路径下（地址栏不会再跳 /admin）。<br>
+        <span style="color:#8a6516">
+          <b>请用这个地址进入，结尾的 / 不能省，也不要再加 index.php</b>——
+          Nginx 会把所有 <code>.php</code> 结尾的地址直接交给 PHP-FPM 执行，
+          而 <code>/<?= e($aliasNow) ?>/index.php</code> 这个文件并不存在，所以会 404。
+          进入后页面内的链接都会自动保持无扩展名形式。<br>
+          真实的 <code>/admin/</code> 目录已对外返回 404。改别名前请先记下新地址；
+          万一填错进不去，用 phpMyAdmin 执行 <code>UPDATE hl_settings SET v='' WHERE k='admin_alias';</code> 即可恢复默认。
+        </span>
+      <?php else: ?>
+        <code><?= e(site_origin() . base_path()) ?>/admin/login.php</code>（未设置别名）<br>
+        <span style="color:#8a6516">填写上面的「后台访问入口」后，后台会整体迁移到该路径，原 /admin 自动隐藏。</span>
+      <?php endif; ?>
+    </div>
+    <button class="btn primary" type="submit">保存后台入口</button>
+  </form>
+
+  <form method="post" class="card" autocomplete="off">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="password">
+    <?= $tabField('admin') ?>
+    <h2 class="sec"><b></b>修改登录密码</h2>
+    <p class="sec-desc">修改当前登录的管理员账号密码，至少 8 位。</p>
+    <div class="grid2">
+      <div class="field">
+        <label for="old_password">当前密码</label>
+        <input class="input" id="old_password" name="old_password" type="password" required>
+      </div>
+      <div class="field">
+        <label for="new_password">新密码 <span class="hint">至少 8 位</span></label>
+        <input class="input" id="new_password" name="new_password" type="password" required minlength="8">
+      </div>
+      <div class="field">
+        <label for="confirm_password">确认新密码</label>
+        <input class="input" id="confirm_password" name="confirm_password" type="password" required minlength="8">
+      </div>
+    </div>
+    <button class="btn primary" type="submit">更新密码</button>
+  </form>
+
+  <div class="card">
+    <h2 class="sec"><b></b>运行环境</h2>
+    <table>
+      <tr><th style="width:180px">PHP 版本</th><td><?= e(PHP_VERSION) ?></td></tr>
+      <tr><th>数据库驱动</th><td><?= e(config('db.driver')) ?></td></tr>
+      <tr><th>安装时间</th><td><?= e(setting('installed_at', '—')) ?></td></tr>
+      <tr><th>落地页目录</th><td><?= e(base_path() === '' ? '/' : base_path()) ?></td></tr>
+      <tr><th>后台执行</th><td><?= link_check_can_background() ? 'PHP-FPM（fastcgi_finish_request 可用）' : '不支持 fastcgi_finish_request，访客触发不可用' ?></td></tr>
+      <tr><th>迅雷检测</th><td><?= xl_chrome_enabled() ? '无头浏览器：' . e(xl_chrome_path()) : '未配置（迅雷链接记为「无法确认」）' ?></td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- 系统升级 -->
+<section class="set-pane<?= $activeTab === 'system' ? ' on' : '' ?>" data-pane="system">
+  <div class="card">
+    <h2 class="sec"><b></b>系统升级</h2>
+    <table>
+      <tr><th style="width:140px">代码版本</th><td>v<?= e(HL_VERSION) ?>（数据库结构 v<?= $latestVer ?>）· 构建 <?= e(HL_BUILD) ?></td></tr>
+      <tr><th>数据库版本</th>
+        <td>
+          v<?= $dbVer ?>
+          <?php if ($upToDate): ?>
+            <span class="tag" style="margin-left:8px">已是最新</span>
+          <?php else: ?>
+            <span class="tag off" style="margin-left:8px;color:#c22a24;background:#fff5f5">需要升级</span>
+          <?php endif; ?>
+        </td>
+      </tr>
+    </table>
+
+    <p class="hint" style="margin:12px 0 14px">
+      上传新版本后，<b>刷新任意页面都会被强制跳转到升级页</b>，必须完成升级才能继续使用。
+      这里也可以手动执行一次结构检查，重复执行是安全的。
+    </p>
+
+    <form method="get" action="<?= e(admin_url('upgrade.php')) ?>">
+      <button class="btn <?= $upToDate ? '' : 'primary' ?>" type="submit">
+        <?= $upToDate ? '打开系统升级页' : '去升级（必须完成）' ?>
+      </button>
+    </form>
+
+    <details style="margin-top:14px">
+      <summary style="cursor:pointer;color:#5b6472;font-size:13px">查看迁移记录</summary>
+      <table style="margin-top:10px">
+        <?php foreach (hl_migrations() as $v => $m): ?>
+        <tr>
+          <td style="width:56px">v<?= (int) $v ?></td>
+          <td><?= e($m['title']) ?></td>
+          <td style="width:80px;text-align:right">
+            <?php if ((int) $v <= $dbVer): ?>
+              <span style="color:#0a8f4d">已应用</span>
+            <?php else: ?>
+              <span style="color:#c22a24">待应用</span>
+            <?php endif; ?>
+          </td>
+        </tr>
+        <?php endforeach; ?>
+      </table>
+    </details>
+  </div>
+</section>
+
+<script>
+(function () {
+  var nav = document.getElementById('setTabs');
+  if (!nav) { return; }
+  var tabs = Array.prototype.slice.call(nav.querySelectorAll('.set-tab'));
+  var panes = Array.prototype.slice.call(document.querySelectorAll('.set-pane'));
+
+  function show(name) {
+    var exists = panes.some(function (p) { return p.getAttribute('data-pane') === name; });
+    if (!exists) { name = 'basic'; }
+    tabs.forEach(function (t) { t.classList.toggle('on', t.getAttribute('data-pane') === name); });
+    panes.forEach(function (p) { p.classList.toggle('on', p.getAttribute('data-pane') === name); });
+  }
+
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+      e.preventDefault();
+      show(t.getAttribute('data-pane'));
+      try { history.replaceState(null, '', '?tab=' + encodeURIComponent(t.getAttribute('data-pane'))); } catch (err) {}
+    });
+  });
+
+  var hash = (location.hash || '').replace(/^#/, '');
+  if (hash === 'xlchrome') { hash = 'linkcheck'; }
+  if (hash && panes.some(function (p) { return p.getAttribute('data-pane') === hash; })) {
+    show(hash);
+  }
+})();
+
+document.querySelectorAll('[data-copy]').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    var text = btn.getAttribute('data-copy');
+    var done = function () {
+      var old = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(function () { btn.textContent = old; }, 1200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { window.prompt('复制此地址：', text); });
+    } else {
+      window.prompt('复制此地址：', text);
+    }
+  });
+});
+</script>
 <?php admin_end(); ?>

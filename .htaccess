@@ -5,6 +5,9 @@ DirectoryIndex index.php
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
+  # 运行数据（备份文件、SQLite、无头浏览器配置）不对外提供；必须放在下面「已存在的文件直接返回」之前
+  RewriteRule ^data/ - [F,L]
+
   # 已存在的文件或目录直接返回（assets、admin 等）
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d

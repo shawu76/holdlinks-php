@@ -46,7 +46,7 @@ $params = [
 $returns = [
     ['code', '状态码', '0 表示成功，其他为失败'],
     ['message', '提示信息', '成功为 ok，失败为具体原因'],
-    ['data', '短链信息', '包含 short_url / short_code / title / netdisk / quota_left'],
+    ['data', '短链信息', '创建时返回 short_url / short_code / title / netdisk / quota_left；query 接口另含 link_state（ok / invalid / unknown / unchecked）与 link_checked_at'],
 ];
 
 $curl = "curl -X POST '" . $apiBase . "/create' \\\n"

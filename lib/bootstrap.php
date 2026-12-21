@@ -45,6 +45,8 @@ require_once HL_ROOT . '/lib/schema.php';
 require_once HL_ROOT . '/lib/helpers.php';
 require_once HL_ROOT . '/lib/geetest.php';
 require_once HL_ROOT . '/lib/netdisk_fetch.php';
+require_once HL_ROOT . '/lib/link_check.php';
+require_once HL_ROOT . '/lib/xunlei_chrome.php';
 require_once HL_ROOT . '/lib/backup.php';
 require_once HL_ROOT . '/lib/changelog.php';
 
@@ -75,10 +77,11 @@ if (session_status() === PHP_SESSION_ACTIVE) {
  *   1) 数据库连不上        → 放行，交给页面自身报错（避免死循环）
  *   2) 没有 installed 标记 → 跳 install.php
  *   3) installed 但 db_version < 代码要求 或 code_version ≠ HL_VERSION
- *                          → 跳 install.php?upgrade=1（强制，必须升完才能用）
+ *                          → 跳后台升级页（/后台别名/upgrade 或 /admin/upgrade.php），必须升完才能用
  *
  * 边界：
- *   - install.php 自身不拦截，否则会无限跳转
+ *   - install.php / 升级页 / 登录页自身不拦截，否则会无限跳转
+ *   - 跳转目标就是当前地址时不再 302（hl_guard_redirect），杜绝「跳自己」的死循环
  *   - install.php 被删除时不再跳转，改为输出提示页（否则 404 死循环）
  *   - API 请求返回 JSON 503，而不是 302（避免接口拿到 HTML）
  */
@@ -106,8 +109,8 @@ function hl_guard_system(): void
         if ($isApi) {
             hl_guard_json(503, '站点尚未安装');
         }
-        header('Location: ' . $base . '/install.php', true, 302);
-        exit;
+        hl_guard_redirect($base . '/install.php');
+        return;
     }
 
     // 3) 版本不一致 → 强制升级
@@ -121,9 +124,22 @@ function hl_guard_system(): void
     $needCode = ($cur !== '' && $codeVer !== $cur);
 
     if ($needDb || $needCode) {
-        // 升级页与登录页必须放行，否则会「升级页跳自己」死循环
+        // 升级页与登录页必须放行，否则会「升级页跳自己」死循环。
+        // 别名模式下地址是 /别名/upgrade（无 .php，由 index.php 在守卫之后才路由），
+        // SCRIPT_NAME 是 /index.php，前两个判断罩不住 —— 必须再按 REQUEST_URI 判断一次，漏了就是 302 循环。
+        // 路径先归一化（合并重复斜杠、去掉部署子目录前缀与首尾斜杠），别名不区分大小写。
+        $reqPath = rawurldecode((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH));
+        $reqPath = trim((string) preg_replace('#/+#', '/', $reqPath), '/');
+        $baseT   = trim((string) preg_replace('#/+#', '/', $base), '/');
+        if ($baseT !== '' && strpos($reqPath, $baseT . '/') === 0) {
+            $reqPath = trim(substr($reqPath, strlen($baseT) + 1), '/');
+        } elseif ($baseT !== '' && $reqPath === $baseT) {
+            $reqPath = '';
+        }
+        $aliasNow = trim((string) preg_replace('#/+#', '/', (string) ($all['admin_alias'] ?? '')), '/ ');
         $isUpgradePage = (defined('HL_ADMIN_PAGE') && in_array(HL_ADMIN_PAGE, ['upgrade.php', 'login.php'], true))
-            || (bool) preg_match('#/(upgrade|login)\.php$#', $script);
+            || (bool) preg_match('#/(upgrade|login)\.php$#i', $script)
+            || ($aliasNow !== '' && (bool) preg_match('#^' . preg_quote($aliasNow, '#') . '/(?:upgrade|login)(?:\.php)?$#i', $reqPath));
         if ($isUpgradePage) {
             return;
         }
@@ -133,7 +149,7 @@ function hl_guard_system(): void
         }
 
         // 升级入口在后台，不在 install.php
-        $alias = trim((string) setting('admin_alias', ''), '/ ');
+        $alias = trim((string) preg_replace('#/+#', '/', (string) setting('admin_alias', '')), '/ ');
         $upgradeUrl = $alias !== ''
             ? $base . '/' . $alias . '/upgrade'
             : $base . '/admin/upgrade.php';
@@ -141,9 +157,27 @@ function hl_guard_system(): void
         if (!is_file(HL_ROOT . '/admin/upgrade.php')) {
             hl_guard_fatal('检测到版本升级，但后台升级页面缺失。请重新上传完整程序包后刷新本页。');
         }
-        header('Location: ' . $upgradeUrl, true, 302);
-        exit;
+        hl_guard_redirect($upgradeUrl);
+        return;
     }
+}
+
+/**
+ * 守卫跳转：目标就是当前地址时直接返回，绝不再 302 自跳。
+ * 自跳会形成 302 死循环，几秒内就能把请求数刷过 WAF 的 CC 阈值，导致整站 IP 被封。
+ */
+function hl_guard_redirect(string $url): void
+{
+    $norm = static function (string $p): string {
+        $p = rawurldecode($p);
+        return '/' . trim((string) preg_replace('#/+#', '/', $p), '/');
+    };
+    $cur = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+    if (strcasecmp($norm($cur), $norm($url)) === 0) {
+        return;
+    }
+    header('Location: ' . $url, true, 302);
+    exit;
 }
 
 /** 守卫的 JSON 响应 */

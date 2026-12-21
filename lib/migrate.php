@@ -9,10 +9,10 @@
  */
 
 /** 代码版本（发版时改这里） */
-define('HL_VERSION', '4.1.0');
+define('HL_VERSION', '4.5.0');
 
 /** 构建时间戳：用来确认「上传的代码到底生效没有」 */
-define('HL_BUILD', '2026-12-10 22:01');
+define('HL_BUILD', '2026-12-21 13:36');
 
 /**
  * 迁移清单：版本号 => ['title' => 说明, 'sql' => [驱动 => 语句], 'columns' => [[表, 字段, sqlite定义, mysql定义]]]
@@ -244,6 +244,17 @@ function hl_migrations(): array
             'columns' => [
                 ['hl_users', 'quota_unlimited', 'INTEGER NOT NULL DEFAULT 0', 'TINYINT(1) NOT NULL DEFAULT 0'],
                 ['hl_users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0', 'TINYINT(1) NOT NULL DEFAULT 0'],
+            ],
+        ],
+
+        /* ---------- v8：链接失效检测 ---------- */
+        8 => [
+            'title'   => '资源表增加失效检测字段 check_state / check_msg / check_at',
+            'columns' => [
+                // check_state：0 未检测 / 1 正常 / 2 已失效 / 3 无法确认
+                ['hl_resources', 'check_state', 'INTEGER NOT NULL DEFAULT 0', 'TINYINT(1) NOT NULL DEFAULT 0'],
+                ['hl_resources', 'check_msg', "TEXT NOT NULL DEFAULT ''", "VARCHAR(255) NOT NULL DEFAULT ''"],
+                ['hl_resources', 'check_at', 'TEXT NULL', 'DATETIME NULL'],
             ],
         ],
     ];

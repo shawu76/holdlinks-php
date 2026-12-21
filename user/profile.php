@@ -24,8 +24,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash('账号密码不正确。', 'err');
         } elseif (db_row('SELECT id FROM hl_users WHERE email = ? LIMIT 1', [$newEmail])) {
             flash('该邮箱已被其他账号使用。', 'err');
+        } elseif ((int) $user['is_admin'] === 1 && db_row('SELECT id FROM hl_admins WHERE username = ? AND username <> ? LIMIT 1', [$newEmail, (string) $user['email']])) {
+            flash('该邮箱已被其他后台管理员账号占用，请换一个。', 'err');
         } else {
+            $oldEmail = (string) $user['email'];
             db_exec('UPDATE hl_users SET email = ? WHERE id = ?', [$newEmail, (int) $user['id']]);
+            if ((int) $user['is_admin'] === 1) {
+                user_sync_admin_account($oldEmail, $newEmail);
+            }
             flash('邮箱已更换为 ' . $newEmail);
         }
         header('Location: profile.php');
@@ -58,7 +64,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($new !== $again) {
             flash('两次输入的新密码不一致。', 'err');
         } else {
-            db_exec('UPDATE hl_users SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), (int) $user['id']]);
+            $hash = password_hash($new, PASSWORD_DEFAULT);
+            db_exec('UPDATE hl_users SET password_hash = ? WHERE id = ?', [$hash, (int) $user['id']]);
+            if ((int) $user['is_admin'] === 1) {
+                user_sync_admin_account((string) $user['email'], '', $hash);
+            }
             flash('登录密码已更新。');
         }
         header('Location: profile.php');

@@ -22,6 +22,21 @@ $data   = [
     'status'      => (int) ($row['status'] ?? 1),
 ];
 
+/* 「立即检测」按钮：单独提交，不保存上面的表单 */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'check_now' && $row) {
+    if (!csrf_verify()) {
+        flash('页面已过期，请重试。', 'err');
+    } else {
+        $r = link_check_row($row, 8);
+        flash(
+            '检测结果：' . link_state_label($r['state']) . ($r['msg'] !== '' ? '（' . $r['msg'] . '）' : ''),
+            $r['state'] === HL_LINK_DEAD ? 'err' : 'ok'
+        );
+    }
+    header('Location: ' . admin_url('edit.php') . '?id=' . (int) $row['id']);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
         $errors[] = '页面已过期，请重新提交。';
@@ -73,6 +88,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'UPDATE hl_resources SET title = ?, netdisk = ?, share_url = ?, code = ?, description = ?, accent = ?, page_bg = ?, status = ?, updated_at = ? WHERE id = ?',
                     [$data['title'], $data['netdisk'], $data['share_url'], $data['code'], $data['description'], $data['accent'], $data['page_bg'], $data['status'], $now, $id]
                 );
+                // 换了分享链接：清掉旧的失效标记，等下一批检测重新确认
+                if (trim((string) ($row['share_url'] ?? '')) !== $data['share_url']) {
+                    link_reset_state($id);
+                }
                 flash('资源已保存。');
             } else {
                 db_exec(
@@ -162,6 +181,29 @@ admin_head($id > 0 ? '编辑资源' : '新建资源', 'resources');
     <?php endif; ?>
   </div>
 </form>
+
+<?php if ($row && trim((string) ($row['share_url'] ?? '')) !== ''): ?>
+<?php $checkMsg = trim((string) ($row['check_msg'] ?? '')); ?>
+<div class="card">
+  <h2 style="font-size:15px;margin:0 0 14px">链接检测</h2>
+  <table>
+    <tr>
+      <th style="width:140px">检测结果</th>
+      <td><?= link_state_badge($row, true) ?: '<span class="tag off">未检测</span>' ?></td>
+    </tr>
+    <?php if ($checkMsg !== ''): ?>
+    <tr><th>说明</th><td><?= e($checkMsg) ?></td></tr>
+    <?php endif; ?>
+    <tr><th>上次检测</th><td><?= e((string) ($row['check_at'] ?? '') !== '' ? (string) $row['check_at'] : '尚未检测') ?></td></tr>
+  </table>
+  <form method="post" style="margin-top:14px">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="check_now">
+    <button class="btn" type="submit">立即检测</button>
+    <span class="hint" style="margin-left:8px">会访问一次分享链接。已失效的短链在前台显示失效提示页；换新的分享链接并保存后，旧结果会自动清空。</span>
+  </form>
+</div>
+<?php endif; ?>
 
 <script>
 (function () {

@@ -52,13 +52,13 @@ a:hover{opacity:.85}
 .page-head .sub{color:var(--muted);font-size:13px}
 .page-head .spacer{margin-left:auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
-.stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:18px}
+.stat{display:block;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;color:inherit;text-decoration:none}
 .stat b{display:block;font-size:24px;line-height:1.3;font-weight:700}
 .stat span{color:var(--muted);font-size:13px}
 .btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:8px;
   border:1px solid var(--line);background:#fff;color:#39404d;font-size:13px;cursor:pointer;
-  font-family:inherit;transition:.15s}
+  font-family:inherit;transition:.15s;white-space:nowrap}
 .btn:hover{border-color:#c9d3e6;background:#fafbff;opacity:1}
 .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn.primary:hover{background:#0b47d6;border-color:#0b47d6}
@@ -103,12 +103,30 @@ textarea{min-height:90px;resize:vertical}
   padding:32px 28px;box-shadow:0 12px 40px rgba(13,83,255,.08)}
 .login-card h1{font-size:19px;margin:0 0 4px}
 .login-card p.sub{color:var(--muted);font-size:13px;margin:0 0 22px}
+/* 站点设置分页签 */
+.set-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 18px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px;position:sticky;top:68px;z-index:15;box-shadow:0 6px 18px rgba(13,83,255,.05)}
+.set-tab{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:9px;font-size:13.5px;color:#4d5666;text-decoration:none;white-space:nowrap;transition:.15s}
+.set-tab:hover{background:#f3f6fc;color:var(--text);opacity:1}
+.set-tab.on{background:var(--brand-soft);color:var(--brand);font-weight:700}
+.set-tab i{width:6px;height:6px;border-radius:50%;background:#c9d1de;display:inline-block}
+.set-tab i.on{background:#0a8f4d;box-shadow:0 0 0 3px rgba(10,143,77,.12)}
+.set-tab i.off{background:#e0322b;box-shadow:0 0 0 3px rgba(224,50,43,.10)}
+.set-pane{display:none}
+.set-pane.on{display:block}
+.card h2.sec{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 4px;flex-wrap:wrap}
+.card h2.sec>b{width:3px;height:14px;border-radius:2px;background:var(--brand);display:inline-block;flex:0 0 3px}
+.sec-desc{color:var(--muted);font-size:12.5px;line-height:1.7;margin:0 0 14px}
 @media (max-width:760px){
+  .set-tabs{position:static;flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}
+  .set-tab{flex:0 0 auto}
   .stats{grid-template-columns:1fr 1fr}
   .grid2{grid-template-columns:1fr}
-  .topbar-in{gap:12px;padding:0 14px}
-  .nav a{padding:6px 10px;font-size:13px}
+  .wrap{padding:16px 12px 50px}
+  .topbar-in{height:auto;min-height:54px;flex-wrap:wrap;gap:8px 10px;padding:8px 12px}
   .brand span{display:none}
+  .nav{order:3;flex:0 0 100%;width:100%;margin-left:0;overflow-x:auto;white-space:nowrap;gap:4px;padding-bottom:2px}
+  .nav a{flex:0 0 auto;padding:6px 12px;font-size:13px}
+  .topbar-right{gap:10px}
   table.resp th:nth-child(3),table.resp td:nth-child(3){display:none}
 }
 </style>
@@ -133,7 +151,7 @@ textarea{min-height:90px;resize:vertical}
 <?php if (hl_need_upgrade()): ?>
   <div class="alert err" style="margin-bottom:14px">
     数据库结构落后于代码版本（当前 v<?= (int) hl_db_version(db()) ?>，最新 v<?= hl_latest_version() ?>）。
-    请前往 <a href="<?= e(admin_url('settings.php')) ?>" style="color:#c22a24;text-decoration:underline">站点设置 → 系统升级</a> 执行升级，否则新功能可能报错。
+    请前往 <a href="<?= e(admin_url('settings.php')) ?>?tab=system" style="color:#c22a24;text-decoration:underline">站点设置 → 系统升级</a> 执行升级，否则新功能可能报错。
   </div>
 <?php endif; ?>
 <?php if ($f): ?>

@@ -89,12 +89,14 @@ $origin = site_origin() . base_path();
             <?php
               $theme = $themes[$r['netdisk']] ?? $themes['quark'];
               $desc  = trim((string) $r['description']);
+              $dead  = link_is_dead($r);
             ?>
-            <article class="resource-card">
+            <article class="resource-card"<?= $dead ? ' style="opacity:.72"' : '' ?>>
               <a class="resource-card-link" href="<?= e(short_link((string) $r['code'])) ?>"
-                 aria-label="打开资源：<?= e($r['title']) ?>">
+                 aria-label="<?= $dead ? '资源已失效' : '打开资源' ?>：<?= e($r['title']) ?>">
                 <div class="resource-card-meta">
                   <span class="provider-badge provider-<?= e($r['netdisk']) ?>"><?= e($theme['label']) ?></span>
+                  <?php if ($dead): ?><span class="provider-badge" style="margin-left:6px;color:#d93026;background:#fff1f0">已失效</span><?php endif; ?>
                 </div>
                 <h2><?= e($r['title']) ?></h2>
                 <?php if ($desc !== ''): ?>

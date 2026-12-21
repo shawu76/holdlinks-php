@@ -161,7 +161,7 @@ function code_exists(string $code, int $exceptId = 0): bool
 /** 保留字，避免与真实目录/文件冲突 */
 function reserved_code(string $code): bool
 {
-    $bad = ['admin', 'assets', 'install', 'api', 'index', 'index.php', 'robots.txt', 'favicon.ico', 'data', 'lib', 'templates', 'search', 'terms', 'privacy', 'complaint'];
+    $bad = ['admin', 'assets', 'install', 'api', 'cron', 'cron.php', 'index', 'index.php', 'robots.txt', 'favicon.ico', 'data', 'lib', 'templates', 'search', 'terms', 'privacy', 'complaint'];
     return in_array(strtolower($code), $bad, true);
 }
 
@@ -582,6 +582,48 @@ function default_quota(): int
 function user_link_count(int $userId): int
 {
     return (int) db_value('SELECT COUNT(*) FROM hl_resources WHERE user_id = ?', [$userId], 0);
+}
+
+/**
+ * 同步前台用户与后台管理员账号（只有 is_admin 的用户才有对应的 hl_admins 记录）
+ *
+ * 后台管理员账号的 username 就是用户邮箱。修改用户邮箱 / 密码时调用，
+ * 避免两边不一致（改完邮箱后后台还能用旧邮箱登录、重置密码后后台登不上）。
+ */
+function user_sync_admin_account(string $oldEmail, string $newEmail = '', string $passwordHash = ''): void
+{
+    $oldEmail = trim($oldEmail);
+    if ($oldEmail === '') {
+        return;
+    }
+    $row = db_row('SELECT id FROM hl_admins WHERE username = ? LIMIT 1', [$oldEmail]);
+    if (!$row) {
+        return;
+    }
+    $id       = (int) $row['id'];
+    $newEmail = trim($newEmail);
+    if ($newEmail !== '' && $newEmail !== $oldEmail) {
+        // 目标邮箱已被其它管理员账号占用时不改，避免唯一索引冲突
+        if (!db_row('SELECT id FROM hl_admins WHERE username = ? AND id <> ? LIMIT 1', [$newEmail, $id])) {
+            db_exec('UPDATE hl_admins SET username = ? WHERE id = ?', [$newEmail, $id]);
+        }
+    }
+    if ($passwordHash !== '') {
+        db_exec('UPDATE hl_admins SET password_hash = ? WHERE id = ?', [$passwordHash, $id]);
+    }
+}
+
+/** 密码哈希信息（后台展示用；明文密码不存库，无法还原） */
+function password_hash_info(string $hash): array
+{
+    $info  = password_get_info($hash);
+    $algo  = (string) ($info['algoName'] ?? '');
+    $names = ['bcrypt' => 'bcrypt', 'argon2i' => 'Argon2i', 'argon2id' => 'Argon2id'];
+    return [
+        'set'    => $hash !== '',
+        'algo'   => $names[$algo] ?? ($algo !== '' && $algo !== 'unknown' ? $algo : '未知'),
+        'masked' => $hash === '' ? '' : (substr($hash, 0, 7) . '…' . substr($hash, -6)),
+    ];
 }
 
 /** 是否移动端（手机 / 平板 / 微信内置浏览器） */
