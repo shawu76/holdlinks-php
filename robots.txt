@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /admin/
+Disallow: /data/
+Disallow: /lib/
+Disallow: /templates/
+Disallow: /install.php
+Disallow: /cron.php
+Allow: /
