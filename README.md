@@ -29,7 +29,8 @@ holdlinks-php/
 │   ├── schema.php         建表语句 + 首次运行初始化数据
 │   ├── config_writer.php  安装页用：测试连接并回写 config.php
 │   ├── link_check.php     链接失效检测：判定规则 + 批量调度 + 访客触发
-│   ├── xunlei_chrome.php  迅雷分享：无头浏览器（Chrome / Chromium / Edge）打开官方页面取文件名 / 判失效（可选，见 4.1.2）
+│   ├── cdp.php            Chrome DevTools Protocol 客户端（纯 socket，无进程函数）
+│   ├── xunlei_chrome.php  迅雷分享：经 CDP 让常驻无头浏览器打开官方页面取文件名 / 判失效（可选，见 4.1.2）
 │   └── helpers.php        公共函数（短码、设置、CSRF、分享文本解析…）
 ├── templates/
 │   ├── landing.php        资源落地页（三套网盘皮肤）
@@ -262,7 +263,7 @@ Nginx 访问日志里同一 IP 每秒 1~2 次请求 `/别名/upgrade`；随后�
   `install.php`、`cron.php`：WAF 的「扫描过滤」会把它们判成渗透扫描，直接返回 444；
 - 可以在 WAF 里临时关闭「扫描过滤」或给这些路径 / 自己的 IP 加白名单，排查完再打开。
 
-**如何确认上传生效**：升级页与后台页脚会显示当前版本与构建时间（本包为 `代码 v4.5.1（构建 2026-12-21 14:26）`），
+**如何确认上传生效**：升级页与后台页脚会显示当前版本与构建时间（本包为 `代码 v4.5.4（构建 2026-12-28 19:12）`），
 构建时间对得上就说明新包已生效。
 
 ## 4. 后台功能
@@ -371,7 +372,7 @@ Nginx 访问日志里同一 IP 每秒 1~2 次请求 `/别名/upgrade`；随后�
 | --- | --- | --- |
 | 夸克网盘 | 可以 | 走网页自身的 token + detail 接口，无提取码的分享约 0.5 秒拿到文件名 |
 | 百度网盘 | 不稳定 | 需要 `?pwd=`，先访问 init 页拿 cookie，再 POST `/share/verify` 校验，最后解析 `server_filename`；请求频繁会被要求图形验证码（errno 105 / -9），此时提示手动填写 |
-| 迅雷云盘 | 需配置 | 接口强制要求 `captcha_token`（人机验证），直接请求拿不到；后台配置无头浏览器（Chrome / Chromium / Edge）后由它打开分享页读文件名（见 4.1.2），没配置时提示手动填写 |
+| 迅雷云盘 | 需配置 | 接口强制要求 `captcha_token`（人机验证），直接请求拿不到；后台配置无头浏览器调试地址（CDP，见 4.1.2）后由常驻浏览器打开分享页读文件名，没配置时提示手动填写 |
 
 > 这些是网盘内部接口，随时可能变更；失败不影响创建，只是名称回落为「未命名资源」。
 > 不想让服务器请求网盘时，把后台「自动获取资源名称」关掉即可。
@@ -402,7 +403,7 @@ Nginx 访问日志里同一 IP 每秒 1~2 次请求 `/别名/upgrade`；随后�
 | --- | --- | --- |
 | 夸克网盘 | ✅ | token 接口返回 `code 41006 分享不存在`（实测） |
 | 百度网盘 | ✅ | 分享页的「你所访问的页面不存在了」「来晚了」等固定文案 |
-| 迅雷云盘 | ⚠️ 可选 | 配置无头浏览器后按官方页面的提示判定（「当前分享不存在」「来晚了，该文件已过期」等）；没配置 → 「无法确认」，**不会误判** |
+| 迅雷云盘 | ⚠️ 可选 | 配置无头浏览器调试地址后按官方页面的提示判定（「当前分享不存在」「来晚了，该文件已过期」等）；没配置 → 「无法确认」，**不会误判** |
 | 普通链接 | ✅ | HTTP 404 / 410 或域名不存在判失效；内网地址出于安全不检测 |
 
 **判定原则：宁可漏判，不误判。** 只有拿到确定失效的信号才标记，并且当场会再请求一次复核；
@@ -413,62 +414,91 @@ Nginx 访问日志里同一 IP 每秒 1~2 次请求 `/别名/upgrade`；随后�
 > 检测会让服务器去访问目标链接，频率由「间隔」和「每批条数」控制；默认 24 小时一轮、每批 20 条，
 > 对网盘接口的压力很小。百度连续请求会触发验证码，此时该条记为「无法确认」，下一轮再试。
 
-**迅雷：无头浏览器检测（可选，不一定要 Chrome）**
+**迅雷：无头浏览器检测（CDP 模式，不调用任何进程函数）**
 
 迅雷的分享接口要过人机验证，服务端直接请求什么也拿不到（分享页源码里也没有文件名）。
-但官方分享页在浏览器里打开时不需要人工操作，就会显示文件列表或失效提示，所以有 Chromium 内核浏览器的服务器可以开启这个选项。
+但官方分享页在浏览器里打开时不需要人工操作，就会显示文件列表或失效提示。
 
-程序用的是标准的 `--headless=new --dump-dom` 参数，**不限定 Google Chrome**：
-Chrome、Chromium、Microsoft Edge、Brave 都可以（已实测 Microsoft Edge 159 能正常取到文件名、识别失效提示）。
+从 v4.5.2 起，程序**不再自己启动浏览器**（去掉了 `proc_open` / `exec`），
+改为通过 **Chrome DevTools Protocol** 连接一个「已经在运行」的无头浏览器：
+PHP 只用 socket 发 HTTP / WebSocket 请求，**禁用函数全开也能用**。
 
-**三种用法（按省事程度排序）：**
+**三步开启：**
 
-| 方案 | 做法 | 适合 |
-| --- | --- | --- |
-| **`auto` 自动探测**（推荐） | 后台「迅雷检测 → 浏览器路径」直接填 `auto` 并保存，程序按常见安装位置自动找 Chrome / Chromium / Edge / Brave | 服务器已经装过任意一种浏览器 |
-| **填路径** | 填浏览器可执行文件路径，如 `/usr/bin/chromium`、`/usr/bin/google-chrome-stable`，Windows 如 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe` | 装在非标准位置、或装了多个浏览器想指定 |
-| **留空关闭** | 不填（默认）。迅雷链接一律记为「无法确认」，不会被误拦截；创建短链时名称从分享文案解析或手填 | 不想在服务器装任何浏览器 |
+1. **在服务器上常驻启动一次无头浏览器**（宝塔可用「进程守护」/ systemd / supervisor，启动一次后一直挂着）：
 
-**为什么没有“纯 PHP / 不用浏览器”的方案（已实测）：**
+   ```bash
+   chromium --headless=new --remote-debugging-port=9222 --remote-allow-origins=* \
+            --no-sandbox --disable-gpu --disable-dev-shm-usage \
+            --user-data-dir=/tmp/hl-chrome about:blank
+   ```
+
+   Chrome、Chromium、Microsoft Edge、Brave 都可以（已实测 Chrome 159 正常取到文件名、识别失效提示）。
+
+2. 后台「站点设置 → 失效检测 → 迅雷检测」填**调试地址**，保存：
+
+   | 写法 | 含义 |
+   | --- | --- |
+   | `http://127.0.0.1:9222` | 本机 9222 端口（推荐） |
+   | `9222` | 同上，省略协议和主机 |
+   | `auto` | 自动探测本机 9222 / 9223 / 9224 |
+   | 留空 | 关闭迅雷检测，迅雷链接记为「无法确认」 |
+
+3. 点「运行配置自检」，确认「连接浏览器」「打开页面」两项正常；再填一条自己的迅雷分享验证取文件名和失效判断。
+
+**为什么没有“纯 PHP 不用浏览器”的方案（已实测）：**
 
 - 迅雷的分享详情接口 `api-pan.xunlei.com/drive/v1/share` 要求 `x-captcha-token`，不带直接返回 `captcha_invalid`；
-- 匿名申请 `xluser-ssl.xunlei.com/v1/shield/captcha/init` 虽能拿到 token，但接口还要求前端 JS 现算的混淆签名（`captcha_sign`），
+- 匿名申请验证码接口虽能拿到 token，但接口还要求前端 JS 现算的混淆签名（`captcha_sign`），
   实测返回 `captcha_invalid: no client info found`——这属于绕过人机验证，而且迅雷随时会改，**程序不破解、不绕过**；
 - 第三方网页渲染服务（如 r.jina.ai）依赖外网和第三方，国内服务器实测连不上，也有隐私与稳定性问题，**不推荐**。
 
-**开启步骤：**
+**为什么改走 CDP 后反而更快、更省事：**
 
-1. 安装任意一个 Chromium 内核浏览器（如 `apt install chromium`、`apt install chromium-browser`，或安装 Google Chrome / Edge）；
-2. 后台「站点设置 → 失效检测 → 迅雷检测」填 `auto` 或浏览器路径，保存；
-3. 点「运行配置自检」，确认「打开页面」一项为正常；再填一条自己的迅雷分享链接，验证取文件名和失效判断。
+- 不需要每次检测都启动 / 关闭一次浏览器进程（原来每条 1~3 秒），现在复用常驻浏览器，**实测约 0.5 秒/条**；
+- 不需要放开 `proc_open` / `exec` 等危险函数，虚拟主机 / 宝塔默认配置都能用；
+- 浏览器崩溃或卡死时由守护进程自动拉起，不影响 PHP 进程。
 
-开启后：创建迅雷短链会自动填文件名；失效检测按官方页面的提示判定（当前分享不存在 / 已过期 / 已被作者删除 /
+**开启后：**创建迅雷短链会自动填文件名；失效检测按官方页面的提示判定（当前分享不存在 / 已过期 / 已被作者删除 /
 超出分享次数 / 因违规无法访问）。遇到人工验证、「网络异常」、审核中一律记为「无法确认」，不会误标失效。
 
 - 只会打开 `pan.xunlei.com/s/…` 这一种地址，其它地址不会交给浏览器；
-- 同一时刻只跑一个浏览器，每条约 1~3 秒；浏览器配置保存在 `data/xunlei-chrome/`，升级包、备份都不包含它；
-- `proc_open` 与 `exec` 至少要有一个可用；虚拟主机一般都不满足，保持不填即可，迅雷链接照旧记为「无法确认」；
+- 同一时刻只跑一个渲染（文件锁），每条约 0.5~3 秒；浏览器配置目录由你自己指定（如 `/tmp/hl-chrome`），升级包、备份都不包含它；
 - 迅雷如果对服务器 IP 弹出人工验证，结果会是「无法确认：迅雷要求人工验证」，这时只能人工确认；
 - 程序不破解、不绕过迅雷的人机验证，只是让官方页面自己在一个浏览器里加载完成。
 
-**宝塔面板用户**注意两点（都出自宝塔的默认设置）：
+**宝塔面板用户**注意两点：
 
-1. 宝塔的 PHP 默认禁用了 `proc_open`、`proc_get_status`、`proc_terminate`、`proc_close`、`exec`。到
-   「软件商店 → PHP-x.x → 设置 → 禁用函数」把它们删掉，保存后自动生效。不删的话自检会直接告诉你缺哪个。
-2. 安装 Chromium 内核浏览器（宝塔左侧「终端」或 SSH 里执行），装完用 `which` 确认路径再填到后台（或直接填 `auto`）：
+1. **不用再去禁用函数里删 `proc_open` / `exec`**——新版已经不依赖它们了。
+2. 安装 Chromium 内核浏览器并在「进程守护」里添加常驻启动命令（宝塔左侧「终端」或 SSH 里先确认能运行）：
 
-   | 系统 | 命令 | 路径 |
+   | 系统 | 安装命令 | 备注 |
    | --- | --- | --- |
-   | Debian | `apt install -y chromium` | `/usr/bin/chromium` |
-   | Ubuntu | `chromium-browser` 是 snap 转接包，php-fpm 下不一定能启动，建议装 Google Chrome：`wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt install -y ./google-chrome-stable_current_amd64.deb` | `/usr/bin/google-chrome-stable` |
-   | RockyLinux / AlmaLinux / CentOS Stream 8+ | `wget https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm && yum localinstall -y ./google-chrome-stable_current_x86_64.rpm` | `/usr/bin/google-chrome-stable` |
-   | CentOS 7 及更老 | 装不了：现在的 Chrome 要求 glibc 2.25+，这些系统是 2.17。换较新的系统，或装发行版软件源里自带的 chromium | 以 `which chromium` 为准 |
-   | ARM 架构 | 没有 Google Chrome 的 Linux 版，装发行版自带的 chromium | 以 `which chromium` 为准 |
-   | Windows | 无需安装：系统自带 Microsoft Edge | 填 `auto`，或 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe` |
+   | Debian | `apt install -y chromium` | 直接可用 |
+   | Ubuntu | `chromium-browser` 是 snap 转接包，建议装 Google Chrome：`wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt install -y ./google-chrome-stable_current_amd64.deb` | 二进制名 `google-chrome-stable` |
+   | RockyLinux / AlmaLinux / CentOS Stream 8+ | `wget https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm && yum localinstall -y ./google-chrome-stable_current_x86_64.rpm` | — |
+   | CentOS 7 及更老 | 装不了：现在的 Chrome 要求 glibc 2.25+，这些系统是 2.17 | 换较新系统，或装发行版自带 chromium |
+   | ARM 架构 | 装发行版自带的 chromium | 没有 Google Chrome 的 Linux 版 |
+   | Windows | 无需安装：系统自带 Microsoft Edge | 启动命令用 `msedge.exe` 或 `chrome.exe` |
 
-   站点设置里的「防跨站攻击（open_basedir）」不用关，程序已经兼容（但自动探测可能查不到系统目录，此时请手动填路径）。
-   PHP 以 `www` 用户运行，浏览器沙箱可以直接用；
-   只有容器 / OpenVZ 主机上沙箱起不来时才需要在「附加启动参数」里填 `--no-sandbox`（自检会提示）。
+   **systemd 示例**（`/etc/systemd/system/hl-chrome.service`）：
+
+   ```ini
+   [Unit]
+   Description=HoldLinks Headless Chrome
+   After=network.target
+
+   [Service]
+   ExecStart=/usr/bin/chromium --headless=new --remote-debugging-port=9222 --remote-allow-origins=* \
+             --no-sandbox --disable-gpu --disable-dev-shm-usage --user-data-dir=/tmp/hl-chrome about:blank
+   Restart=always
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   然后 `systemctl enable --now hl-chrome`。装完用 `curl http://127.0.0.1:9222/json/version` 能返回浏览器版本就说明就绪。
+   如果换了端口，后台的调试地址要同步改。
 
 ### 4.3 用户身份与额度类型
 
@@ -617,6 +647,9 @@ Chrome、Chromium、Microsoft Edge、Brave 都可以（已实测 Microsoft Edge 
 | v4.4.0 | v8 | 后台站点设置分页签；用户管理新增编辑页（密码信息、改邮箱/昵称、重置密码）；无数据库结构变更 |
 | v4.5.0 | v8 | GitHub 在线更新（后台检查 / 拉取覆盖，旧文件自动备份）；新增 .gitignore；无数据库结构变更 |
 | v4.5.1 | v8 | 链接失效 / 短链不存在的自定义提示页改为 HTTP 200 直接显示（避免被 Nginx/CDN 的 404 页替换）；无数据库结构变更 |
+| v4.5.2 | v8 | 去除 exec / proc_open：迅雷检测改用 CDP 连接常驻无头浏览器，配置写入语法检查改用 token_get_all；无数据库结构变更 |
+| v4.5.3 | v8 | 迅雷检测新增「如何配置？」弹窗（Linux 安装命令、宝塔进程守护、systemd 一键复制）；无数据库结构变更 |
+| v4.5.4 | v8 | 后台「触发与运行」可一键重新生成定时任务密钥；无数据库结构变更 |
 
 ### 5.1.1 从 GitHub 在线更新（后台拉取）
 
